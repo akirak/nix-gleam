@@ -8,7 +8,7 @@
   rebar3,
   elixir,
   beamPackages,
-  rsync,
+  gnutar,
   nodejs,
 }: let
   inherit (builtins) fromTOML readFile;
@@ -96,7 +96,7 @@ in {
     needsElixir = with lib; any isElixirProject manifestToml.packages;
 
     # nativeBuildInputs needed for both targets.
-    defaultNativeBuildInputs = [gleam beamPackages.hex rsync git];
+    defaultNativeBuildInputs = [gleam beamPackages.hex gnutar git];
   in
     # Base common mkDerivation attributes
     stdenv.mkDerivation (attrs
@@ -123,6 +123,20 @@ in {
           or ''
             runHook preConfigure
 
+            copy_tree() {
+              local src="$1"
+              local dest="$2"
+
+              mkdir -p "$dest"
+              (
+                cd "$src"
+                tar -cf - .
+              ) | (
+                cd "$dest"
+                tar -xf -
+              )
+            }
+
             mkdir -p build/packages
 
             # Write the packages.toml file
@@ -134,7 +148,8 @@ in {
               lib.concatStringsSep "\n" (
                 lib.forEach gitDerivs (
                   d: ''
-                    rsync --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r -r ${d.derivation}/* build/packages/${d.name}/
+                    copy_tree ${d.derivation} build/packages/${d.name}
+                    chmod -R u+rwX,go+rX build/packages/${d.name}
                   ''
                 )
               )
@@ -146,7 +161,8 @@ in {
                 # gleam outputs files inside the dependency's source directory
                 # and therefor it needs to have permissive permissions.
                 d: ''
-                  rsync --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r -r ${d.derivation}/* build/packages/${d.name}/
+                  copy_tree ${d.derivation} build/packages/${d.name}
+                  chmod -R u+rwX,go+rX build/packages/${d.name}
                 ''
               )
             )}
@@ -182,9 +198,24 @@ in {
           or ''
             runHook preInstall
 
+            copy_tree_excluding() {
+              local src="$1"
+              local dest="$2"
+              shift 2
+
+              mkdir -p "$dest"
+              (
+                cd "$src"
+                tar "$@" -cf - .
+              ) | (
+                cd "$dest"
+                tar -xf -
+              )
+            }
+
             mkdir -p $out/{bin,lib}
 
-            rsync --exclude=entrypoint.sh -r build/erlang-shipment/* $out/lib/
+            copy_tree_excluding build/erlang-shipment $out/lib --exclude=entrypoint.sh
 
             cat <<EOF > $out/bin/${gleamToml.name}
             #!/usr/bin/env sh
@@ -221,9 +252,24 @@ in {
           or ''
             runHook preInstall
 
+            copy_tree_excluding() {
+              local src="$1"
+              local dest="$2"
+              shift 2
+
+              mkdir -p "$dest"
+              (
+                cd "$src"
+                tar "$@" -cf - .
+              ) | (
+                cd "$dest"
+                tar -xf -
+              )
+            }
+
             mkdir -p $out/{bin,lib}
 
-            rsync --exclude=gleam.lock --exclude=gleam_version -r build/dev/javascript/* $out/lib/
+            copy_tree_excluding build/dev/javascript $out/lib --exclude=gleam.lock --exclude=gleam_version
 
             cat <<EOF > $out/lib/${gleamToml.name}/main.mjs
             import { main } from "./${gleamToml.name}.mjs";
